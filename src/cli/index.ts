@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { Command } from 'commander';
+import { Command, InvalidArgumentError } from 'commander';
+import { DEFAULT_TEST_TIMEOUT_MS, MAX_TIMEOUT_MS, type VerificationTimeouts } from '../verification/vitestRunner.js';
 import { analyzeCodebase } from '../cartographer/index.js';
 import { anchor } from '../anchor/index.js';
 import { heal } from '../healer/index.js';
@@ -15,6 +16,20 @@ function writeOutput(path: string, content: string): void {
   assertArtifactPath(path);
   mkdirSync(dirname(resolve(path)), { recursive: true }); writeFileSync(path, content);
 }
+function parseTimeout(value: string): number {
+  const ms = Number(value);
+  if (!/^\d+$/.test(value) || ms < 1 || ms > MAX_TIMEOUT_MS) {
+    throw new InvalidArgumentError(`Expected a positive integer in milliseconds (1 to ${MAX_TIMEOUT_MS}).`);
+  }
+  return ms;
+}
+
+function withTimeouts(command: Command): Command {
+  return command
+    .option('--test-timeout <ms>', `Timeout per Vitest test (default: ${DEFAULT_TEST_TIMEOUT_MS} ms)`, parseTimeout)
+    .option('--hook-timeout <ms>', 'Timeout per Vitest hook (default: Vitest default)', parseTimeout);
+}
+
 const program = new Command().name('vibedebt').version('0.1.0')
   .description('Map, characterize, and safely heal VibeMart architectural debt');
 const defaultTarget = 'fixtures/vibe-mart';
@@ -29,24 +44,27 @@ program.command('map [targetDir]').description('Analyze source topology with the
     console.log(`VibeDebt AST Cartographer\nFiles: ${report.files.length}\nMonolithic files: ${report.files.filter(f => f.monolithScore).length}\nDuplicated logic groups: ${report.duplicatedLogic.length}\nOrphaned state: ${report.orphanedState.length}\nAPI inconsistencies: ${report.apiInconsistencies.length}`);
     if (options.out) console.log(`Report written to ${options.out}`);
   });
-program.command('anchor [targetDir]').description('Capture and verify public behavioral contracts')
+withTimeouts(program.command('anchor [targetDir]')).description('Capture and verify public behavioral contracts')
   .option('--out <testPath>', 'Generated Vitest suite path')
-  .action(async (targetDir: string = defaultTarget, options: { out?: string }) => {
+  .action(async (targetDir: string = defaultTarget, options: VerificationTimeouts & { out?: string }) => {
     const result = await anchor(targetDir, options);
     console.log(`Anchor: ${result.testFile}\nPassing tests: ${result.testCount}`);
   });
-program.command('heal [targetDir]').description('Refactor behind invariant, typecheck and anchor rollback gates')
+withTimeouts(program.command('heal [targetDir]')).description('Refactor behind invariant, typecheck and anchor rollback gates')
   .option('--anchor <testPath>', 'Replay an existing frozen anchor suite')
   .option('--out <jsonPath>', 'Write the heal result as JSON')
   .option('--dry-run', 'Print the exact refactor plan to stdout without writing files')
   .option('--checkpoint', 'Save a target-scoped Git checkpoint before mutation')
-  .action(async (targetDir: string = defaultTarget, options: { anchor?: string; out?: string; dryRun?:boolean; checkpoint?:boolean }) => {
+  .action(async (targetDir: string = defaultTarget, options: VerificationTimeouts & { anchor?: string; out?: string; dryRun?:boolean; checkpoint?:boolean }) => {
     if(options.dryRun) {
       if(options.out || options.checkpoint) throw new Error('Dry-run plans use stdout; omit --out and --checkpoint');
       console.log(JSON.stringify(await heal(targetDir,{dryRun:true,anchorFile:options.anchor}),null,2));return;
     }
     if (options.out) assertArtifactPath(options.out);
-    const result = await heal(targetDir, { anchorFile: options.anchor,checkpoint:options.checkpoint });
+    const result = await heal(targetDir, {
+      anchorFile: options.anchor, checkpoint: options.checkpoint,
+      testTimeout: options.testTimeout, hookTimeout: options.hookTimeout,
+    });
     if (options.out) writeOutput(options.out, JSON.stringify(result, null, 2) + '\n');
     if(result.checkpoint) console.error(`Checkpoint: ${result.checkpoint.ref} (${result.checkpoint.commit})`);
     if (!result.success) throw new Error(result.error ?? result.verification.output);
