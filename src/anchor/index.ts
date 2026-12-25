@@ -3,12 +3,12 @@ import { resolve, join, dirname } from 'node:path';
 import { extractContracts } from './contractExtractor.js';
 import { synthesize } from './vitestSynthesizer.js';
 import { scenarios } from './scenarios.js';
-import { runVitest, workspace } from '../verification/vitestRunner.js';
+import { runVitest, workspace, type VerificationTimeouts } from '../verification/vitestRunner.js';
 import type { AnchorResult, VerificationResult } from '../contracts/types.js';
 import { assertArtifactPath } from '../verification/pathSafety.js';
 import { anchorMarker } from './anchorIdentity.js';
 
-export async function anchor(targetDir: string, options: { out?: string } = {}): Promise<AnchorResult> {
+export async function anchor(targetDir: string, options: VerificationTimeouts & { out?: string } = {}): Promise<AnchorResult> {
   const target = resolve(targetDir), entryPoint = join(target, 'src/index.ts');
   const contracts = extractContracts(target);
   const required = ['CartItem', 'computeCartPricing', 'calculateFinalPricing', 'recalculateOrderFinancials',
@@ -30,7 +30,7 @@ export async function anchor(targetDir: string, options: { out?: string } = {}):
   try {
     const probe = join(temp, 'probe.test.ts'), observations = join(temp, 'observed.json');
     writeFileSync(probe, synthesize(entryPoint, probe, undefined, observations));
-    const capture = await runVitest([probe]);
+    const capture = await runVitest([probe], options);
     if (!capture.success) throw new Error(`Cannot capture public behavior: ${capture.output}`);
     const expected: Record<string, unknown> = JSON.parse(readFileSync(observations, 'utf8')) as Record<string, unknown>;
     if (Object.keys(expected).length !== scenarios().length) throw new Error('Incomplete characterization capture');
@@ -40,7 +40,7 @@ export async function anchor(targetDir: string, options: { out?: string } = {}):
     try {
       const candidate = join(candidateDir, 'candidate.test.ts');
       writeFileSync(candidate, synthesize(entryPoint, candidate, expected));
-      verification = await runVitest([candidate]);
+      verification = await runVitest([candidate], options);
       if (!verification.success) throw new Error(`Generated anchor failed: ${verification.output}`);
       writeFileSync(candidate, synthesize(entryPoint, output, expected));
       renameSync(candidate, output);

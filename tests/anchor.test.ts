@@ -3,9 +3,29 @@ import { mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync } from 'nod
 import { join, resolve } from 'node:path';
 import { anchor } from '../src/anchor/index.js';
 import { extractContracts } from '../src/anchor/contractExtractor.js';
-import { runVitest } from '../src/verification/vitestRunner.js';
+import { runProcess, runVitest } from '../src/verification/vitestRunner.js';
 
 describe('behavioral anchors', () => {
+  it('reports the total process timeout separately from a test failure', async () => {
+    const result = await runProcess(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], process.cwd(), 100);
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain('total timeout of 100 ms');
+  });
+  it('applies separate timeouts to tests and hooks in isolated verification', async () => {
+    mkdirSync('.vibedebt', { recursive: true });
+    const dir = mkdtempSync(resolve('.vibedebt/timeouts-'));
+    try {
+      const file = join(dir, 'slow.test.ts');
+      const delay = 'const pause = () => new Promise(resolve => setTimeout(resolve, 200));';
+      writeFileSync(file, `${delay} it('slow body', pause);`);
+      expect(await runVitest([file], { testTimeout: 40 })).toMatchObject({ success: false, failed: 1 });
+      expect(await runVitest([file], { hookTimeout: 40 })).toMatchObject({ success: true, passed: 1 });
+
+      writeFileSync(file, `${delay} beforeEach(pause); it('fast body', () => {});`);
+      expect(await runVitest([file], { hookTimeout: 40 })).toMatchObject({ success: false, failed: 1 });
+      expect(await runVitest([file], { testTimeout: 40 })).toMatchObject({ success: true, passed: 1 });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
   it('retains assertion diagnostics from isolated verification failures', async () => {
     mkdirSync('.vibedebt', { recursive: true });
     const dir = mkdtempSync(resolve('.vibedebt/diagnostics-'));

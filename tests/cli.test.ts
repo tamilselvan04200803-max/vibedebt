@@ -24,6 +24,17 @@ describe('built production CLI', () => {
     expect(protectedOutput.status).toBe(1);
     expect(protectedOutput.stderr).toContain('Protected workspace path');
   });
+  it.each(['anchor', 'heal'])('validates %s test and hook timeouts before running', (command) => {
+    const help = run([command, '--help']);
+    expect(help.stdout).toContain('--test-timeout <ms>');
+    expect(help.stdout).toContain('--hook-timeout <ms>');
+    for (const [flag, value] of [['--test-timeout', '0'], ['--hook-timeout', '1.5'], ['--test-timeout', '12ms'], ['--hook-timeout', '2147483648']]) {
+      const result = run([command, flag, value]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(flag);
+      expect(result.stderr).toContain('positive integer');
+    }
+  });
   it('prints dry-run plans without producing output artifacts', () => {
     const result=run(['run','fixtures/vibe-mart','--dry-run']);
     expect(result.status,result.stderr).toBe(0);
@@ -55,10 +66,11 @@ describe('built production CLI', () => {
       expect(markdown).toContain('calculatePricing');
       expect(readFileSync(join(dir,'dashboard.html'),'utf8')).toContain('122 passing');
       expect(existsSync('fixtures/vibe-mart/src/services/apiRoutes.ts')).toBe(true);
-      const anchored = run(['anchor', '--out', join(dir, 'cli-anchor.test.ts')]);
+      const timeouts = ['--test-timeout', '45000', '--hook-timeout', '20000'];
+      const anchored = run(['anchor', '--out', join(dir, 'cli-anchor.test.ts'), ...timeouts]);
       expect(anchored.status, anchored.stderr).toBe(0);
       expect(anchored.stdout).toContain('Passing tests: 109');
-      const healed = run(['heal', '--anchor', join(dir, 'cli-anchor.test.ts'), '--out', join(dir, 'heal.json')]);
+      const healed = run(['heal', '--anchor', join(dir, 'cli-anchor.test.ts'), '--out', join(dir, 'heal.json'), ...timeouts]);
       expect(healed.status, healed.stderr).toBe(0);
       expect(JSON.parse(readFileSync(join(dir, 'heal.json'), 'utf8')).changedFiles).toEqual([]);
     } finally { rmSync(dir, { recursive: true, force: true }); }

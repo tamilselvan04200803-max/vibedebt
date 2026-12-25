@@ -70,6 +70,17 @@ npm run demo
 ```
 This resets the fixture, executes `map -> anchor -> heal`, and launches the offline **Architecture Observatory** at `http://localhost:3000`.
 
+### Adjust verification timeouts
+
+For slower environments, `vibedebt anchor` and `vibedebt heal` accept `--test-timeout <ms>` and `--hook-timeout <ms>`. Use positive whole milliseconds. By default, each test has 30 seconds and hooks use Vitest's default. The options apply to capture, replay and verification, including the anchor that `heal` creates when none is supplied.
+
+```sh
+vibedebt anchor --test-timeout 45000 --hook-timeout 20000
+vibedebt heal --test-timeout 45000 --hook-timeout 20000
+```
+
+Each isolated Vitest process also has a total time limit. It starts at 90 seconds and adds the supplied test timeout once and the supplied hook timeout twice, up to 2,147,483,647 ms. The examples above allow 175 seconds in total per process. For several slow tests, allow enough time for the whole suite.
+
 ### Use It on Your Own Project
 Run the Cartographer on any JavaScript or TypeScript codebase without configuration:
 ```sh

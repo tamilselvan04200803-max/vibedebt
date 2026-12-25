@@ -3,7 +3,7 @@ import { resolve, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { analyzeCodebase } from '../cartographer/index.js';
 import { anchor } from '../anchor/index.js';
-import { runVitest, typecheck, workspace } from '../verification/vitestRunner.js';
+import { runVitest, typecheck, workspace, type VerificationTimeouts } from '../verification/vitestRunner.js';
 import { prepareHealing, previewHealing } from './prepareHealing.js';
 import { createCheckpoint } from './gitCheckpoint.js';
 import { withRollback } from './rollbackGuard.js';
@@ -11,7 +11,7 @@ import type { HealResult, HealPlan, VerificationResult } from '../contracts/type
 import { assertMutableTarget, canonicalPath } from '../verification/pathSafety.js';
 import { validateAnchor } from '../anchor/anchorIdentity.js';
 
-interface HealOptions {anchorFile?:string; checkpoint?:boolean}
+interface HealOptions extends VerificationTimeouts {anchorFile?:string; checkpoint?:boolean}
 export function heal(targetDir:string,options:HealOptions & {dryRun:true}):Promise<HealPlan>;
 export function heal(targetDir:string,options?:HealOptions & {dryRun?:false}):Promise<HealResult>;
 export async function heal(targetDir: string, options: HealOptions & {dryRun?:boolean} = {}): Promise<HealResult | HealPlan> {
@@ -25,14 +25,14 @@ export async function heal(targetDir: string, options: HealOptions & {dryRun?:bo
   try { lock = openSync(lockPath, 'wx'); } catch { throw new Error(`Target is already being healed: ${target}`); }
   try {
     const before = analyzeCodebase(target);
-    const anchorFile = resolve(options.anchorFile ?? (await anchor(target)).testFile);
+    const anchorFile = resolve(options.anchorFile ?? (await anchor(target, options)).testFile);
     if (!existsSync(anchorFile)) throw new Error(`Anchor file does not exist: ${anchorFile}`);
     validateAnchor(anchorFile, join(target, 'src/index.ts'));
     const testFiles = [join(workspace, 'tests/fixture-invariants.test.ts'), anchorFile];
     const verify = async (): Promise<VerificationResult> => {
       const checked = await typecheck();
       if (!checked.success) return checked;
-      return runVitest(testFiles);
+      return runVitest(testFiles, options);
     };
     const baseline = await verify();
     const plan:HealPlan = { targetDir: target, anchorFile, before, extractedModules: [], changes:[] };
